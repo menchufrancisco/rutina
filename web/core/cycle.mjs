@@ -14,6 +14,10 @@ export class RepCycle {
     this.bestProgress = 0;
   }
   update(value, time) {
+    const result = this.advance(value, time);
+    return { ...result, phase: this.phase };
+  }
+  advance(value, time) {
     const start = inside(value, this.config.start),
       end = inside(value, this.config.end);
     const result = { counted: false, rejected: null };

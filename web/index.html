@@ -56,6 +56,7 @@
                 <button id="mirrorAction">Pausar</button>
                 <button id="mirrorExit">Salir del espejo</button>
               </div>
+              <pre id="diagnosticOverlay" hidden style="position:absolute;right:1rem;bottom:1rem;z-index:5;background:#111;color:#fff;padding:.75rem;white-space:pre-wrap;pointer-events:none;max-width:45%"></pre>
               <div
                 id="cameraFeedback"
                 class="camera-feedback"
@@ -68,6 +69,8 @@
               <button id="start">Activar cámara</button>
               <button id="stop" disabled>Detener cámara</button>
               <button id="expand" disabled>Modo espejo</button>
+              <label class="toggle"><input id="diagnostic" type="checkbox" /> Diagnóstico</label>
+              <button id="downloadDiagnostic" disabled>Descargar JSON</button>
               <label class="toggle"
                 ><input id="skeleton" type="checkbox" checked /> Esqueleto</label
               >
@@ -128,6 +131,11 @@
           <progress id="progress" max="10" value="0"></progress>
           <p id="sessionMessage" role="status">Activa la cámara para iniciar la serie.</p>
           <button id="sessionAction" disabled>Iniciar serie</button>
+          <div class="controls">
+            <button id="startCalibration" disabled>Calibrar · 3 repeticiones</button>
+            <button id="resetCalibration">Restablecer calibración</button>
+          </div>
+          <p id="calibrationStatus" role="status"></p>
         </aside>
       </div>
       <footer>

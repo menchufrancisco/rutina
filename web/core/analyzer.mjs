@@ -19,6 +19,7 @@ export class FormAnalyzer {
   constructor(config, preferredSide = null) {
     this.config = config;
     this.preferredSide = preferredSide;
+    this.lastRejection = null;
     this.reset();
   }
   reset() {
@@ -27,6 +28,9 @@ export class FormAnalyzer {
     this.filtered = {};
     this.lastTime = null;
     this.notice = null;
+    this.badSince = null;
+    this.badRejected = false;
+    this.pendingCount = false;
     this.reference = null;
     this.referenceSince = null;
     this.referenceSamples = 0;
@@ -42,6 +46,13 @@ export class FormAnalyzer {
     return { state: "unknown", message, value: null, counted: false, marks: [] };
   }
   update(landmarks, width, height, time) {
+    const result = this.analyze(landmarks, width, height, time);
+    if ((result.state === "error" && !result.transient) || result.state === "unknown") {
+      this.lastRejection = result.message;
+    }
+    return { ...result, phase: this.cycle.phase, lastRejection: this.lastRejection };
+  }
+  analyze(landmarks, width, height, time) {
     if (!landmarks) return this.unavailable("Entra en el campo de la cámara.");
     const ratio = estimateView(landmarks, width, height);
     if (
@@ -82,6 +93,9 @@ export class FormAnalyzer {
       this.cycle.reset();
       this.filtered = {};
       this.notice = null;
+      this.badSince = null;
+      this.badRejected = false;
+      this.pendingCount = false;
       this.reference = null;
       this.referenceSince = null;
       this.referenceSamples = 0;
@@ -122,22 +136,52 @@ export class FormAnalyzer {
           marks: markedJoints(check.metric, failed),
         });
     });
+    const needsReference = this.config.checks.some(
+      (c) => c.maxDelta !== undefined || c.maxAbsDelta !== undefined,
+    );
     if (issues.length) {
-      this.cycle.reset();
+      if (this.badSince === null) this.badSince = time;
       this.notice = null;
       if (!this.reference) this.clearReferenceSamples();
+      if (time - this.badSince > 250) {
+        this.badRejected = true;
+        this.pendingCount = false;
+        this.cycle.reset();
+      } else if (!this.badRejected && !this.pendingCount && (!needsReference || this.reference)) {
+        // Mantén el ciclo, pero espera la recuperación antes de confirmar el conteo.
+        this.pendingCount = this.cycle.update(value, time).counted;
+      }
       return {
         state: "error",
         message: issues[0].message,
         value,
         counted: false,
+        transient: !this.badRejected,
         marks: [...new Set(issues.flatMap((issue) => issue.marks))],
       };
     }
 
-    const needsReference = this.config.checks.some(
-      (c) => c.maxDelta !== undefined || c.maxAbsDelta !== undefined,
-    );
+    if (this.badSince !== null) {
+      const rejected = this.badRejected || time - this.badSince > 250;
+      const counted = this.pendingCount;
+      this.badSince = null;
+      this.badRejected = false;
+      this.pendingCount = false;
+      if (rejected) {
+        this.cycle.reset();
+        return {
+          state: "error",
+          message: "Repetición descartada por postura sostenida.",
+          value,
+          counted: false,
+          marks: [],
+        };
+      }
+      if (counted) {
+        return { state: "tracking", message: "Repetición registrada", value, counted: true, marks: [] };
+      }
+    }
+
     if (needsReference && !this.reference) {
       const inStart = value >= this.config.start[0] && value <= this.config.start[1];
       if (!inStart) this.clearReferenceSamples();
@@ -189,5 +233,45 @@ export class FormAnalyzer {
       counted: event.counted,
       marks: [],
     };
+  }
+}
+
+// Solo acepta ciclos completos que el analizador haya validado.
+export class PersonalCalibration {
+  constructor(config) {
+    this.config = config;
+    this.repetitions = [];
+    this.clearCycle();
+  }
+  clearCycle() {
+    this.start = null;
+    this.end = null;
+  }
+  observe(result) {
+    if (result.state === "error" || result.state === "unknown") {
+      if (!result.transient) this.clearCycle();
+      return;
+    }
+    if (result.state !== "tracking" || !Number.isFinite(result.value)) return;
+    const value = result.value;
+    const { start, end } = this.config;
+    const descending = start[0] + start[1] > end[0] + end[1];
+    if (value >= start[0] && value <= start[1]) {
+      this.start = this.start === null ? value :
+        (descending ? Math.max(this.start, value) : Math.min(this.start, value));
+    }
+    if (value >= end[0] && value <= end[1]) {
+      this.end = this.end === null ? value :
+        (descending ? Math.min(this.end, value) : Math.max(this.end, value));
+    }
+    if (result.counted) {
+      if (this.start !== null && this.end !== null) {
+        this.repetitions.push({ start: this.start, end: this.end });
+      }
+      this.clearCycle();
+    }
+  }
+  get complete() {
+    return this.repetitions.length >= 3;
   }
 }

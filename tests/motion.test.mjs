@@ -158,7 +158,7 @@ test("un fallo de postura interrumpe la repetición en curso", () => {
   let count = 0;
   for (let t = 0; t < 3600; t += 50) {
     const points = pose(t >= 1200 && t < 2400);
-    if (t >= 1800 && t < 2100) {
+    if (t >= 1800 && t < 2300) {
       points[11] = { x: 0.7, y: 0.5, visibility: 1 };
       points[12] = { x: 0.71, y: 0.5, visibility: 1 };
     }
@@ -175,4 +175,31 @@ test("la sentadilla avisa al invertir un recorrido corto antes de llegar arriba"
   const result = cycle.update(140, 600);
   assert.match(result.rejected, /corto/);
   assert.equal(result.counted, false);
+});
+
+test("solo descarta por mala postura sostenida más de 250 ms", () => {
+  const config = {
+    ...exercises.squat,
+    smoothingMs: 1,
+    earlyRangeWarning: false,
+    checks: [{ metric: { type: "vertical", joints: ["shoulder", "hip"] }, min: 0.9 }],
+  };
+  function run(badFrom, badUntil) {
+    const analyzer = new FormAnalyzer(config, "left");
+    let count = 0;
+    for (let t = 0; t <= 2400; t += 50) {
+      const points = pose(t >= 800 && t < 1600);
+      if (t >= badFrom && t < badUntil) {
+        points[11] = { x: 0.7, y: 0.25, visibility: 1 };
+        points[12] = { x: 0.71, y: 0.25, visibility: 1 };
+      }
+      if (analyzer.update(points, 1000, 1000, t).counted) count++;
+    }
+    return count;
+  }
+  assert.equal(run(1000, 1250), 1);
+  assert.equal(run(1000, 1300), 0);
+  // Si el ciclo termina durante el aviso, espera a que la postura se recupere.
+  assert.equal(run(1600, 1850), 1);
+  assert.equal(run(1600, 1900), 0);
 });
