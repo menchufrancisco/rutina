@@ -409,30 +409,34 @@ exercises.squat.earlyRangeWarning = true;
 exercises.squat.maxViewRatio = 0.6;
 exercises.squatFront.minViewRatio = 0.75;
 
-// Los rangos personales permanecen dentro de los límites originales.
+// Solo se calibran métricas expresadas en grados.
+export const canCalibrate = (base) => base?.metric?.type === "angle";
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export function personalRanges(base, repetitions) {
-  if (repetitions.length !== 3) return null;
+  if (!canCalibrate(base) || repetitions.length !== 3) return null;
   const median = (values) => [...values].sort((a, b) => a - b)[1];
   const start = median(repetitions.map((r) => r.start));
   const end = median(repetitions.map((r) => r.end));
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  const descending = base.start[0] + base.start[1] > base.end[0] + base.end[1];
-  const margin = 8;
-  return descending
-    ? {
-        start: [Math.max(base.start[0], start - margin), base.start[1]],
-        end: [base.end[0], Math.min(base.end[1], end + margin)],
-      }
-    : {
-        start: [base.start[0], Math.min(base.start[1], start + margin)],
-        end: [Math.max(base.end[0], end - margin), base.end[1]],
-      };
+  const range = (center, original) => [
+    clamp(center - 8, Math.max(0, original[0] - 25), Math.min(180, original[0] + 25)),
+    clamp(center + 8, Math.max(0, original[1] - 25), Math.min(180, original[1] + 25)),
+  ];
+  const ranges = { start: range(start, base.start), end: range(end, base.end) };
+  return validPersonalRanges(base, ranges) ? ranges : null;
 }
 
 export function validPersonalRanges(base, ranges) {
-  const within = (range, bounds) =>
-    Array.isArray(range) && range.length === 2 &&
-    range.every(Number.isFinite) && range[0] <= range[1] &&
-    range[0] >= bounds[0] && range[1] <= bounds[1];
-  return !!ranges && within(ranges.start, base.start) && within(ranges.end, base.end);
+  if (!canCalibrate(base) || !ranges) return false;
+  const valid = (range, original) =>
+    Array.isArray(range) &&
+    range.length === 2 &&
+    range.every(
+      (v, i) => Number.isFinite(v) && v >= 0 && v <= 180 && Math.abs(v - original[i]) <= 25,
+    ) &&
+    range[0] <= range[1];
+  if (!valid(ranges.start, base.start) || !valid(ranges.end, base.end)) return false;
+  const descending = base.start[0] + base.start[1] > base.end[0] + base.end[1];
+  return descending ? ranges.start[0] > ranges.end[1] : ranges.start[1] < ranges.end[0];
 }

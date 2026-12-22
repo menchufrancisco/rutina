@@ -1,12 +1,13 @@
 import { PoseLandmarker } from "./vendor/mediapipe/vision_bundle.mjs";
 import { PoseCamera } from "./services/camera.mjs";
 import { FormAnalyzer, PersonalCalibration } from "./core/analyzer.mjs";
-import { personalRanges, validPersonalRanges } from "./data/exercises.mjs";
+import { canCalibrate, personalRanges, validPersonalRanges } from "./data/exercises.mjs";
 import { Session } from "./core/session.mjs";
 import { routines } from "./data/routines.mjs";
 import { PoseOverlay } from "./ui/overlay.mjs";
 import { CameraFeedback } from "./ui/feedback.mjs";
 import { MirrorView } from "./ui/mirror.mjs";
+import { LocalSpanishVoice } from "./ui/voice.mjs";
 import { movementCue } from "./data/cues.mjs";
 import { RoutineGuide } from "./ui/guide.mjs";
 import { element as el, text, analysisStatus } from "./ui/dom.mjs";
@@ -14,6 +15,9 @@ import { element as el, text, analysisStatus } from "./ui/dom.mjs";
 const session = new Session();
 const calibrationStorageKey = "rutina.personalCalibration.v1";
 let calibration = null;
+let pendingMirrorRest = null;
+const voice = new LocalSpanishVoice((status) => text("voiceStatus", status));
+el("voice").addEventListener("change", (event) => voice.setEnabled(event.target.checked));
 function readCalibrations() {
   try {
     const stored = JSON.parse(localStorage.getItem(calibrationStorageKey) || "{}");
@@ -41,13 +45,26 @@ function saveCalibrations(next) {
   }
 }
 function refreshCalibrationControls(message = "") {
-  el("startCalibration").disabled = !camera.active || !!calibration;
+  const supported = canCalibrate(session.exercise);
+  el("startCalibration").disabled = !supported || !camera.active || !!calibration;
   const saved = validPersonalRanges(session.exercise, calibrations[calibrationKey()]);
   el("resetCalibration").disabled = !saved || !!calibration;
-  text("calibrationStatus", message || (saved ? "Calibración personal guardada." : "Sin calibración personal."));
+  text(
+    "calibrationStatus",
+    message ||
+      (!supported
+        ? "Calibración disponible solo para métricas en grados."
+        : saved
+          ? "Calibración personal guardada."
+          : "Sin calibración personal."),
+  );
 }
 const diagnostic = {
-  enabled: false, samples: [], previousTime: null, fps: 0, lastRejection: null,
+  enabled: false,
+  samples: [],
+  previousTime: null,
+  fps: 0,
+  lastRejection: null,
 };
 
 function recordDiagnostic(time, result) {
@@ -96,7 +113,9 @@ el("diagnostic").addEventListener("change", (event) => {
   }
 });
 el("downloadDiagnostic").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(diagnostic.samples, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(diagnostic.samples, null, 2)], {
+    type: "application/json",
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -111,6 +130,7 @@ const camera = new PoseCamera(el("video"), onFrame, onCameraError);
 const mirror = new MirrorView(
   session,
   () => {
+    pendingMirrorRest = null;
     const cancelled = !!calibration;
     calibration = null;
     session.pause();
@@ -131,7 +151,7 @@ const guide = new RoutineGuide(
 );
 
 function resetAnalysis() {
-  analyzer = new FormAnalyzer(effectiveExercise(), session.trackedSide);
+  analyzer = new FormAnalyzer(effectiveExercise(), session.trackedSide, !!calibration);
   refreshCalibrationControls();
   text("angle", "—");
   overlay.clear();
@@ -150,7 +170,7 @@ function onFrame({ pose, width, height, time }) {
   if (session.phase === "active" || calibration) {
     result = analyzer.update(pose, width, height, time);
     if (calibration) {
-      calibration.observe(result);
+      calibration.observe(result, time);
       const count = calibration.repetitions.length;
       if (calibration.complete) {
         const ranges = personalRanges(session.exercise, calibration.repetitions);
@@ -160,7 +180,9 @@ function onFrame({ pose, width, height, time }) {
         mirror.exit();
         resetAnalysis();
         guide.render();
-        refreshCalibrationControls(saved ? "Calibración guardada." : "No se pudo guardar la calibración.");
+        refreshCalibrationControls(
+          saved ? "Calibración guardada." : "No se pudo guardar la calibración.",
+        );
         return;
       }
       text("mirrorCount", count);
@@ -168,7 +190,8 @@ function onFrame({ pose, width, height, time }) {
       feedback.update(
         result.state,
         result.state === "error" || result.state === "unknown"
-          ? result.message : "Calibración " + count + "/3",
+          ? result.message
+          : "Calibración " + count + "/3",
         time,
       );
       recordDiagnostic(time, result);
@@ -203,9 +226,19 @@ function onFrame({ pose, width, height, time }) {
     );
     if (result.counted) {
       session.record(Date.now());
+      if (session.phase === "rest" || session.phase === "complete") {
+        voice.announce("Repetición " + session.current.reps + ". Serie terminada.");
+        if (session.phase === "rest" && mirror.active && session.current.done < session.current.sets) {
+          pendingMirrorRest = { item: session.current, until: session.restUntil };
+        }
+      } else {
+        voice.announce("Repetición " + session.current.repsDone);
+      }
       guide.render();
       mirror.render();
       if (session.phase !== "active") resetAnalysis();
+    } else if (result.state === "error" && !result.transient) {
+      voice.error(result.message, time);
     }
   } else {
     text("angle", "—");
@@ -233,6 +266,7 @@ function describeError(error) {
   return detail || "No se pudo procesar la imagen.";
 }
 function showStopped() {
+  pendingMirrorRest = null;
   mirror.exit();
   el("picture").hidden = true;
   feedback.hide();
@@ -311,13 +345,13 @@ el("reset").addEventListener("click", () => {
   guide.render();
 });
 el("startCalibration").addEventListener("click", () => {
-  if (!camera.active || calibration) return;
+  if (!camera.active || calibration || !canCalibrate(session.exercise)) return;
   session.pause();
   calibration = new PersonalCalibration(session.exercise);
   resetAnalysis();
   mirror.enter();
   text("mirrorExercise", "Calibración · " + session.exercise.name);
-  text("mirrorSet", "3 repeticiones válidas");
+  text("mirrorSet", "Mantén el inicio y completa 3 recorridos de ida y vuelta");
   text("mirrorCount", "0");
   text("mirrorTarget", "de 3");
   el("mirrorProgress").style.width = "0%";
@@ -341,6 +375,7 @@ el("variant").addEventListener("change", () => {
   guide.render();
 });
 function handleSessionAction(inMirror) {
+  pendingMirrorRest = null;
   if (session.phase === "active") session.pause();
   else if (session.phase === "rest") {
     session.continue();
@@ -353,6 +388,7 @@ function handleSessionAction(inMirror) {
 }
 el("sessionAction").addEventListener("click", () => handleSessionAction(false));
 document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pendingMirrorRest = null;
   if (document.hidden && session.phase === "active") {
     session.pause();
     resetAnalysis();
@@ -362,6 +398,21 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => camera.dispose());
 setInterval(() => {
   if (session.phase === "rest") {
+    if (pendingMirrorRest && Date.now() >= pendingMirrorRest.until) {
+      const rest = pendingMirrorRest;
+      pendingMirrorRest = null;
+      if (
+        mirror.active && camera.active && !document.hidden && !calibration &&
+        session.current === rest.item && session.restUntil === rest.until &&
+        session.current.done < session.current.sets
+      ) {
+        session.continue();
+        if (session.current === rest.item) session.start();
+        resetAnalysis();
+        guide.render();
+        mirror.render();
+      }
+    }
     guide.progress();
     if (mirror.active) mirror.render();
   }

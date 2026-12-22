@@ -16,14 +16,15 @@ function ruleMessage(metric) {
 }
 
 export class FormAnalyzer {
-  constructor(config, preferredSide = null) {
-    this.config = config;
+  constructor(config, preferredSide = null, measurementOnly = false) {
+    this.measurementOnly = measurementOnly;
+    this.config = measurementOnly ? { ...config, checks: [] } : config;
     this.preferredSide = preferredSide;
     this.lastRejection = null;
     this.reset();
   }
   reset() {
-    this.cycle = new RepCycle(this.config);
+    this.cycle = this.measurementOnly ? null : new RepCycle(this.config);
     this.side = null;
     this.filtered = {};
     this.lastTime = null;
@@ -50,7 +51,7 @@ export class FormAnalyzer {
     if ((result.state === "error" && !result.transient) || result.state === "unknown") {
       this.lastRejection = result.message;
     }
-    return { ...result, phase: this.cycle.phase, lastRejection: this.lastRejection };
+    return { ...result, phase: this.cycle?.phase ?? null, lastRejection: this.lastRejection };
   }
   analyze(landmarks, width, height, time) {
     if (!landmarks) return this.unavailable("Entra en el campo de la cámara.");
@@ -90,7 +91,7 @@ export class FormAnalyzer {
 
     const dt = this.lastTime === null ? 0 : Math.max(0, time - this.lastTime);
     if (dt > 500) {
-      this.cycle.reset();
+      this.cycle?.reset();
       this.filtered = {};
       this.notice = null;
       this.badSince = null;
@@ -111,6 +112,8 @@ export class FormAnalyzer {
     }
     this.lastTime = time;
     const value = sides.reduce((sum, s) => sum + this.filtered[s][0], 0) / sides.length;
+    if (this.measurementOnly)
+      return { state: "tracking", message: "Calibrando", value, counted: false, marks: [] };
     const issues = [];
     if (sides.length === 2 && Math.abs(this.filtered.left[0] - this.filtered.right[0]) > 25) {
       issues.push({
@@ -178,7 +181,13 @@ export class FormAnalyzer {
         };
       }
       if (counted) {
-        return { state: "tracking", message: "Repetición registrada", value, counted: true, marks: [] };
+        return {
+          state: "tracking",
+          message: "Repetición registrada",
+          value,
+          counted: true,
+          marks: [],
+        };
       }
     }
 
@@ -236,38 +245,62 @@ export class FormAnalyzer {
   }
 }
 
-// Solo acepta ciclos completos que el analizador haya validado.
+// Detecta recorridos de ida y vuelta sin usar los rangos del ejercicio.
 export class PersonalCalibration {
   constructor(config) {
     this.config = config;
     this.repetitions = [];
+    this.lastTime = null;
     this.clearCycle();
   }
   clearCycle() {
+    this.samples = [];
     this.start = null;
-    this.end = null;
+    this.extreme = null;
+    this.direction = 0;
+    this.reversed = false;
   }
-  observe(result) {
-    if (result.state === "error" || result.state === "unknown") {
-      if (!result.transient) this.clearCycle();
+  observe(result, time) {
+    if (this.complete) return;
+    if (result.state !== "tracking" || !Number.isFinite(result.value) || !Number.isFinite(time)) {
+      this.clearCycle();
+      this.lastTime = null;
       return;
     }
-    if (result.state !== "tracking" || !Number.isFinite(result.value)) return;
+    if (this.lastTime !== null && (time <= this.lastTime || time - this.lastTime > 500))
+      this.clearCycle();
+    this.lastTime = time;
     const value = result.value;
-    const { start, end } = this.config;
-    const descending = start[0] + start[1] > end[0] + end[1];
-    if (value >= start[0] && value <= start[1]) {
-      this.start = this.start === null ? value :
-        (descending ? Math.max(this.start, value) : Math.min(this.start, value));
-    }
-    if (value >= end[0] && value <= end[1]) {
-      this.end = this.end === null ? value :
-        (descending ? Math.min(this.end, value) : Math.max(this.end, value));
-    }
-    if (result.counted) {
-      if (this.start !== null && this.end !== null) {
-        this.repetitions.push({ start: this.start, end: this.end });
+    if (this.start === null) {
+      this.samples.push({ time, value });
+      while (this.samples.length > 1 && time - this.samples[1].time >= 300) this.samples.shift();
+      const values = this.samples.map((sample) => sample.value);
+      if (time - this.samples[0].time >= 300 && Math.max(...values) - Math.min(...values) <= 4) {
+        values.sort((a, b) => a - b);
+        this.start =
+          (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+        this.extreme = this.start;
       }
+      return;
+    }
+    if (!this.direction) {
+      if (Math.abs(value - this.start) < 8) return;
+      this.direction = Math.sign(value - this.start);
+      this.extreme = value;
+    }
+    if (this.direction * (value - this.extreme) > 0) this.extreme = value;
+    const excursion = this.direction * (this.extreme - this.start);
+    if (excursion >= 30 && this.direction * (this.extreme - value) >= 5) this.reversed = true;
+    if (this.reversed && Math.abs(value - this.start) <= 8) {
+      this.repetitions.push({ start: this.start, end: this.extreme });
+      this.clearCycle();
+      return;
+    }
+    // Un recorrido corto que vuelve al inicio no aporta una repetición.
+    if (
+      this.direction * (value - this.start) <= 0 ||
+      (!this.reversed && excursion < 30 && this.direction * (this.extreme - value) >= 5)
+    ) {
       this.clearCycle();
     }
   }
