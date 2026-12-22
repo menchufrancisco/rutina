@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rutina · Laboratorio de movimiento</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><span class="mark">R</span> RUTINA <span class="tag">LAB</span></div>
+        <span class="local"><i></i> Procesamiento local</span>
+      </header>
+      <section class="intro">
+        <p class="eyebrow">VISIÓN DE COMPUTADORA / 02</p>
+        <h1>Entrenamiento guiado</h1>
+        <p>Selecciona un grupo muscular y practica con seguimiento de movimiento.</p>
+      </section>
+      <section class="panel routine-bar" aria-label="Seleccionar rutina">
+        <label for="routine"
+          >Grupo muscular
+          <select id="routine"></select>
+        </label>
+        <div>
+          <strong id="routineSummary"></strong>
+          <p>Series y descansos sugeridos</p>
+        </div>
+        <button id="reset">Reiniciar rutina</button>
+      </section>
+      <div class="workspace">
+        <section class="camera-column">
+          <div class="panel">
+            <div class="panel-head">
+              <strong>Vista de cámara</strong><span id="cameraBadge">Inactiva</span>
+            </div>
+            <div class="stage" id="cameraStage">
+              <div id="placeholder">
+                <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
+                  <rect x="5" y="13" width="27" height="22" rx="5" />
+                  <path d="M32 20l10-6v20l-10-6z" />
+                </svg>
+                <strong>Cámara apagada</strong><span>Inicia la cámara para comenzar</span>
+              </div>
+              <div id="picture" hidden>
+                <video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas>
+              </div>
+              <div class="mirror-counter" id="mirrorCounter" hidden>
+                <span>REPETICIONES</span>
+                <strong id="mirrorCount">0</strong>
+                <small id="mirrorTarget">de 10</small>
+                <div class="mirror-progress"><i id="mirrorProgress"></i></div>
+              </div>
+              <div class="mirror-controls" id="mirrorControls" hidden>
+                <div><strong id="mirrorExercise"></strong><span id="mirrorSet"></span></div>
+                <button id="mirrorAction">Pausar</button>
+                <button id="mirrorExit">Salir del espejo</button>
+              </div>
+              <div
+                id="cameraFeedback"
+                class="camera-feedback"
+                data-state="idle"
+                aria-live="polite"
+                hidden
+              ></div>
+            </div>
+            <div class="controls">
+              <button id="start">Activar cámara</button>
+              <button id="stop" disabled>Detener cámara</button>
+              <button id="expand" disabled>Modo espejo</button>
+              <label class="toggle"
+                ><input id="skeleton" type="checkbox" checked /> Esqueleto</label
+              >
+              <label class="model-choice"
+                >Modelo
+                <select id="modelChoice">
+                  <option value="lite">Lite · rápido</option>
+                  <option value="full">Full · mayor carga</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="panel analysis" id="analysisPanel" data-state="idle">
+            <p class="eyebrow">ANÁLISIS</p>
+            <h2 id="status">En espera</h2>
+            <p id="message" role="status">Autoriza la cámara para comenzar.</p>
+            <div class="legend">
+              <span><i class="legend-red"></i> Texto rojo · ajusta la postura</span>
+              <span><i class="legend-amber"></i> Texto ámbar · revisa la cámara</span>
+            </div>
+            <div class="metrics">
+              <div class="metric"><span>Persona</span><strong id="person">—</strong></div>
+              <div class="metric"><span>Puntos visibles</span><strong id="points">—</strong></div>
+              <div class="metric">
+                <span id="measurementLabel">Ángulo estimado</span><strong id="angle">—</strong>
+              </div>
+            </div>
+          </div>
+        </section>
+        <aside class="panel guide">
+          <p class="eyebrow">RUTINA</p>
+          <div id="exerciseList" class="exercise-list"></div>
+          <hr />
+          <p class="eyebrow">EJERCICIO ACTUAL</p>
+          <h2 id="exerciseName"></h2>
+          <div class="details"><span id="view"></span><span id="equipment"></span></div>
+          <label id="variantLabel" class="model-choice" hidden
+            >Variante
+            <select id="variant">
+              <option value="pushup">Suelo</option>
+              <option value="wallpush">Pared</option>
+            </select>
+          </label>
+          <label id="squatViewLabel" class="model-choice" hidden>
+            Vista de sentadilla
+            <select id="squatView">
+              <option value="side">Perfil · profundidad y talón</option>
+              <option value="front">Frente · rodillas y profundidad aproximada</option>
+            </select>
+          </label>
+          <div id="diagram" class="diagram"></div>
+          <p class="caption">Esquema orientativo de dos posiciones.</p>
+          <ol id="steps"></ol>
+          <hr />
+          <div class="session-head">
+            <strong id="setLabel"></strong><strong id="repLabel"></strong>
+          </div>
+          <progress id="progress" max="10" value="0"></progress>
+          <p id="sessionMessage" role="status">Activa la cámara para iniciar la serie.</p>
+          <button id="sessionAction" disabled>Iniciar serie</button>
+        </aside>
+      </div>
+      <footer>
+        El análisis de postura se activa al iniciar una serie. Procesamiento local sin grabación. El
+        conteo puede equivocarse. Detente si sientes dolor.
+      </footer>
+    </main>
+    <script type="module" src="/app.mjs"></script>
+  </body>
+</html>
